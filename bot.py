@@ -3,7 +3,6 @@ import re
 import json
 import html
 import time
-import urllib.parse
 import feedparser
 import requests
 from bs4 import BeautifulSoup
@@ -14,15 +13,11 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 GEMINI_KEYS = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()]
 GROQ_KEYS = [k.strip() for k in os.environ.get("GROQ_API_KEYS", "").split(",") if k.strip()]
 
-# सक्रिय Gemini र Groq मोडेलहरूको लिस्ट (एउटा नचले अर्को अटोमेटिक चल्छ)
 GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
 GROQ_MODELS = ["llama-3.1-8b-instant", "qwen/qwen3-32b", "meta-llama/llama-4-scout-17b-16e-instruct"]
 
 HISTORY_FILE = "seen_data.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
-
-# अहिले तुरुन्तै २ वटा टेस्ट पोस्ट पठाउन True छ (टेस्ट सफल भएपछि False गरौँला)
-FORCE_TEST_NOW = True
 
 STOPWORDS = {
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
@@ -60,16 +55,22 @@ def load_history():
         try:
             with open(HISTORY_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return set(data.get("links", [])), list(data.get("titles", []))
+                # पुराना रिसेट गर्न v2 प्रयोग गरिएको छ
+                if data.get("version") == "v2":
+                    return set(data.get("links", [])), list(data.get("titles", []))
         except Exception:
-            return set(), []
+            pass
     return set(), []
 
 
 def save_history(links, titles):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
         json.dump(
-            {"links": list(links)[-2500:], "titles": titles[-300:]},
+            {
+                "version": "v2",
+                "links": list(links)[-2500:],
+                "titles": titles[-300:],
+            },
             f,
             indent=2,
         )
@@ -82,7 +83,7 @@ def extract_article_text(entry, link):
         if resp.status_code == 200:
             soup = BeautifulSoup(resp.text, "html.parser")
             paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
-            article_text = " ".join([p for p in paragraphs if len(p) > 40])[:4000]
+            article_text = " ".join([p for p in paragraphs if len(p) > 40])[:4500]
     except Exception:
         pass
 
@@ -105,17 +106,16 @@ def call_gemini_pool(prompt):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={current_key}"
             payload = {
                 "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
+                "generationConfig": {"temperature": 0.8, "maxOutputTokens": 1200},
             }
             try:
-                resp = requests.post(url, json=payload, timeout=20)
+                resp = requests.post(url, json=payload, timeout=25)
                 if resp.status_code == 200:
                     gemini_idx = (gemini_idx + attempt + 1) % total
                     data = resp.json()
                     return data["candidates"][0]["content"]["parts"][0]["text"].strip()
                 if resp.status_code == 404:
-                    break  # यो मोडेल उपलब्ध छैन, अर्को मोडेलमा जाने
-                print(f"Gemini ({model_name}) key #{(gemini_idx + attempt) % total + 1} status: {resp.status_code}")
+                    break
             except Exception as e:
                 print(f"Gemini error: {e}")
     return None
@@ -138,21 +138,19 @@ def call_groq_pool(prompt):
             payload = {
                 "model": model_name,
                 "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.7,
-                "max_tokens": 450,
+                "temperature": 0.8,
+                "max_tokens": 1200,
             }
             try:
-                resp = requests.post(url, headers=headers, json=payload, timeout=20)
+                resp = requests.post(url, headers=headers, json=payload, timeout=25)
                 if resp.status_code == 200:
                     groq_idx = (groq_idx + attempt + 1) % total
                     data = resp.json()
                     text = data["choices"][0]["message"]["content"].strip()
-                    # यदि qwen मोडेलले <think> ट्याग दियो भने हटाउने
                     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
                     return text
                 if resp.status_code == 404:
                     break
-                print(f"Groq ({model_name}) key #{(groq_idx + attempt) % total + 1} status: {resp.status_code}")
             except Exception as e:
                 print(f"Groq error: {e}")
     return None
@@ -165,116 +163,83 @@ def call_multi_ai(prompt):
     return result
 
 
+def clean_human_text(text):
+    """कुनै पनि URL, ड्यास (—/–/-), एरो (→/->), र markdown चिन्ह हटाएर प्राकृतिक बनाउने"""
+    text = re.sub(r"http\S+|www\.\S+", "", text)
+    text = text.replace("**", "").replace("##", "").replace("__", "")
+    # Em-dash, en-dash, arrows र hyphen bullets सफा गर्ने
+    text = text.replace("—", ", ").replace("–", ", ")
+    text = text.replace("→", "").replace("->", "").replace("=>", "")
+    text = re.sub(r"(?m)^\s*[-*•]\s+", "", text)
+    text = re.sub(r"\s+-\s+", ", ", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
 def generate_fb_post(title, text):
     prompt = (
-        "You are an expert Facebook Page Growth & Monetization Strategist. "
-        "Rewrite the following news story into a 100% original, deeply humanized, high-retention Facebook post "
-        "that strictly complies with Facebook Content Monetization Policies.\n\n"
-        "STRICT RULES:\n"
-        "1. NO URLs, NO website names, NO 'according to TechCrunch/IGN/etc.', and NO source citations.\n"
-        "2. NO engagement bait (never say 'like and share', 'comment below', 'tag a friend').\n"
-        "3. Start with a strong, curiosity-driven 1-2 line Hook that makes people tap 'See more'.\n"
-        "4. Explain the core story in simple, conversational, natural human language (short paragraphs).\n"
-        "5. Include 3 crisp bullet points (using '•') highlighting why this matters to everyday users/gamers/creators.\n"
-        "6. End with 1 thoughtful, natural discussion question and 3 relevant hashtags.\n"
-        "7. Keep the total length between 650 and 880 characters so it fits cleanly in a photo caption.\n"
-        "8. Output ONLY the ready-to-paste Facebook post text (no intro, no markdown asterisks **).\n\n"
-        f"Topic Headline: {title}\n"
-        f"Reference Facts: {text}"
+        "Write an engaging, 100% human-sounding Facebook status update based on the news facts below. "
+        "It must look like a real tech/gaming creator personally wrote it after reading the news, completely undetectable as AI.\n\n"
+        "STRICT WRITING & MONETIZATION RULES:\n"
+        "1. NEVER use em-dashes, hyphens as separators, bullet points, arrows, or markdown symbols.\n"
+        "2. NEVER include any website names, links, or phrases like 'according to reports' or 'in a recent article'.\n"
+        "3. NEVER use engagement bait like 'like and share', 'comment below', or 'tag someone'.\n"
+        "4. Start with a strong, natural 2-line opening hook that sparks genuine curiosity.\n"
+        "5. Write 3 short, punchy paragraphs explaining what happened, why it actually matters to everyday users, and what changes next.\n"
+        "6. End with one natural, thoughtful question to spark real conversation, followed by 3 clean hashtags on the last line.\n"
+        "7. Complete every single sentence properly. Total length should be around 150 to 210 words.\n"
+        "8. Output ONLY the final Facebook status text.\n\n"
+        f"Topic: {title}\n"
+        f"Details: {text}"
     )
-    post = call_multi_ai(prompt)
-    if not post:
+    raw_post = call_multi_ai(prompt)
+    if not raw_post:
         return None
-
-    post = re.sub(r"http\S+|www\.\S+", "", post)
-    post = post.replace("**", "").strip()
-    return post[:980]
+    return clean_human_text(raw_post)
 
 
-def fetch_pollinations_image(title, article_text):
-    visual_prompt_req = (
-        "Read the tech/gaming news headline and context below, then write an 18-word physical scene description "
-        "for an editorial cover photograph.\n"
-        "CRITICAL RULES TO PREVENT MISINTERPRETATION:\n"
-        "- NEVER use ambiguous words like 'chips', 'apple', 'python', 'bug', 'mouse', 'cloud', or 'cookies'.\n"
-        "- Instead, describe the EXACT physical hardware or scene (e.g., use 'glowing silicon microprocessor circuit board' "
-        "instead of 'chips'; 'sleek smartphone on minimalist desk' instead of 'apple'; 'dark computer screen with programming code' "
-        "instead of 'python'; 'futuristic server room' instead of 'cloud').\n"
-        "- Describe only physical objects, lighting, and environment. No text, no logos, no words.\n\n"
-        f"Headline: {title}\n"
-        f"Context: {article_text[:500]}"
-    )
-    scene = call_multi_ai(visual_prompt_req)
-
-    if not scene:
-        scene = "futuristic glowing silicon microprocessor circuit board and modern computer hardware in dark studio"
-
-    clean_scene = re.sub(r"[^a-zA-Z0-9\s,]", "", scene).strip()[:160]
-    full_prompt = (
-        f"{clean_scene}, high-tech editorial photography, dramatic studio lighting, "
-        "ultra realistic, 8k resolution, clean composition, no text, no watermark"
-    )
-    encoded = urllib.parse.quote(full_prompt)
-    negative = urllib.parse.quote("food, potato chips, snacks, fruit, apple fruit, animals, insects, cartoon, text, watermark, logo")
-    seed = int(time.time()) % 100000
-
-    img_url = (
-        f"https://image.pollinations.ai/prompt/{encoded}"
-        f"?width=1080&height=1080&model=flux&nologo=true&seed={seed}&negative={negative}"
-    )
-
-    try:
-        resp = requests.get(img_url, headers=HEADERS, timeout=35)
-        if resp.status_code == 200 and "image" in resp.headers.get("Content-Type", ""):
-            return resp.content
-    except Exception as e:
-        print(f"Pollinations image download error: {e}")
-    return None
-
-
-def send_ready_fb_post(fb_text, image_bytes):
-    safe_caption = html.escape(fb_text)
-
-    if image_bytes:
-        photo_api = f"https://api.telegram.org/bot{BOT_TOKEN}/sendPhoto"
-        files = {"photo": ("fb_post.jpg", image_bytes, "image/jpeg")}
-        data = {
-            "chat_id": CHAT_ID,
-            "caption": safe_caption[:1020],
-            "parse_mode": "HTML",
-        }
-        try:
-            resp = requests.post(photo_api, data=data, files=files, timeout=30)
-            if resp.status_code == 200:
-                print("SUCCESS: Sent photo + caption to Telegram!")
-                return True
-            print(f"Telegram sendPhoto failed: {resp.status_code} - {resp.text}")
-        except Exception as e:
-            print(f"Telegram photo upload error: {e}")
-
+def send_telegram_pair(title, link, source, fb_status):
     msg_api = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    resp = requests.post(
+
+    # १. पहिले मूल लिंक (तपाईंलाई फोटो/समाचार हेर्न सजिलो होस् भनेर)
+    safe_source = html.escape(source)
+    safe_title = html.escape(title)
+    safe_link = html.escape(link, quote=True)
+    link_msg = f"📰 <b>{safe_source}</b>\n{safe_title}\n🔗 {safe_link}"
+
+    r1 = requests.post(
         msg_api,
-        json={"chat_id": CHAT_ID, "text": safe_caption[:4000], "parse_mode": "HTML"},
+        json={"chat_id": CHAT_ID, "text": link_msg, "parse_mode": "HTML"},
         timeout=15,
     )
-    print(f"Telegram sendMessage status: {resp.status_code}")
-    return resp.status_code == 200
+    if r1.status_code != 200:
+        return False
+
+    time.sleep(0.8)
+
+    # २. त्यसको ठीक तल सिधै कपी-पेस्ट गर्न मिल्ने पूरा Facebook Status
+    safe_status = html.escape(fb_status)
+    r2 = requests.post(
+        msg_api,
+        json={"chat_id": CHAT_ID, "text": safe_status[:4000], "parse_mode": "HTML"},
+        timeout=15,
+    )
+    return r2.status_code == 200
 
 
 def main():
-    print(f"Loaded {len(GEMINI_KEYS)} Gemini keys and {len(GROQ_KEYS)} Groq keys.")
     seen_links, recent_titles = load_history()
+    is_fresh_start = len(seen_links) == 0
 
     with open("feeds.txt", "r", encoding="utf-8") as f:
         feeds = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
 
     updated = False
-    posts_sent_this_run = 0
-    MAX_POSTS_PER_RUN = 2 if FORCE_TEST_NOW else 4
+    posts_sent = 0
+    MAX_POSTS_PER_HOUR = 2  # हरेक १ घण्टामा २ वटा उत्कृष्ट पोस्ट
 
     for feed_url in feeds:
-        if posts_sent_this_run >= MAX_POSTS_PER_RUN:
+        if posts_sent >= MAX_POSTS_PER_HOUR:
             break
 
         try:
@@ -283,43 +248,44 @@ def main():
         except Exception:
             continue
 
+        source_name = parsed.feed.get("title", "Tech Update")
         entries = parsed.entries[:2]
-        for entry in reversed(entries):
-            if posts_sent_this_run >= MAX_POSTS_PER_RUN:
+
+        for idx, entry in enumerate(reversed(entries)):
+            if posts_sent >= MAX_POSTS_PER_HOUR:
                 break
 
             link = entry.get("link", "").strip()
             title = entry.get("title", "").strip()
-            if not link or not title:
+            if not link or not title or link in seen_links:
                 continue
 
-            if not FORCE_TEST_NOW and link in seen_links:
+            if is_fresh_start and idx < len(entries) - 1:
+                seen_links.add(link)
+                recent_titles.append(title)
+                updated = True
                 continue
 
-            if not FORCE_TEST_NOW and is_similar_topic(title, recent_titles):
+            if is_similar_topic(title, recent_titles):
                 seen_links.add(link)
                 updated = True
                 continue
 
-            print(f"Processing article: {title}")
             article_text = extract_article_text(entry, link)
             if len(article_text) < 80:
-                print("Skipped: article text too short.")
+                seen_links.add(link)
+                updated = True
                 continue
 
-            fb_post = generate_fb_post(title, article_text)
-            if fb_post:
-                image_bytes = fetch_pollinations_image(title, article_text)
-                if send_ready_fb_post(fb_post, image_bytes):
-                    posts_sent_this_run += 1
-                    seen_links.add(link)
-                    recent_titles.append(title)
-                    updated = True
-                    time.sleep(3)
-            else:
-                print("ERROR: Both Gemini and Groq failed to generate text for this article.")
+            fb_status = generate_fb_post(title, article_text)
+            if fb_status and send_telegram_pair(title, link, source_name, fb_status):
+                posts_sent += 1
+                seen_links.add(link)
+                recent_titles.append(title)
+                updated = True
+                time.sleep(2)
 
-    print(f"Finished run. Total posts sent: {posts_sent_this_run}")
+    print(f"Run complete. Sent {posts_sent} posts.")
     if updated:
         save_history(seen_links, recent_titles)
 
