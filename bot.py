@@ -14,10 +14,14 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 GEMINI_KEYS = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()]
 GROQ_KEYS = [k.strip() for k in os.environ.get("GROQ_API_KEYS", "").split(",") if k.strip()]
 
+# सक्रिय Gemini र Groq मोडेलहरूको लिस्ट (एउटा नचले अर्को अटोमेटिक चल्छ)
+GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
+GROQ_MODELS = ["llama-3.1-8b-instant", "qwen/qwen3-32b", "meta-llama/llama-4-scout-17b-16e-instruct"]
+
 HISTORY_FILE = "seen_data.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
-# अहिले तुरुन्तै टेस्ट गर्न True राखिएको छ (टेस्ट भएपछि False गरौँला)
+# अहिले तुरुन्तै २ वटा टेस्ट पोस्ट पठाउन True छ (टेस्ट सफल भएपछि False गरौँला)
 FORCE_TEST_NOW = True
 
 STOPWORDS = {
@@ -92,58 +96,65 @@ def extract_article_text(entry, link):
 def call_gemini_pool(prompt):
     global gemini_idx
     if not GEMINI_KEYS:
-        print("WARNING: No GEMINI_API_KEYS found in secrets!")
         return None
 
     total = len(GEMINI_KEYS)
-    for attempt in range(total):
-        current_key = GEMINI_KEYS[(gemini_idx + attempt) % total]
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={current_key}"
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
-        }
-        try:
-            resp = requests.post(url, json=payload, timeout=20)
-            if resp.status_code == 200:
-                gemini_idx = (gemini_idx + attempt + 1) % total
-                data = resp.json()
-                return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            print(f"Gemini key #{(gemini_idx + attempt) % total + 1} failed: {resp.status_code} - {resp.text[:150]}")
-        except Exception as e:
-            print(f"Gemini key error: {e}")
+    for model_name in GEMINI_MODELS:
+        for attempt in range(total):
+            current_key = GEMINI_KEYS[(gemini_idx + attempt) % total]
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={current_key}"
+            payload = {
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"temperature": 0.7, "maxOutputTokens": 450},
+            }
+            try:
+                resp = requests.post(url, json=payload, timeout=20)
+                if resp.status_code == 200:
+                    gemini_idx = (gemini_idx + attempt + 1) % total
+                    data = resp.json()
+                    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if resp.status_code == 404:
+                    break  # यो मोडेल उपलब्ध छैन, अर्को मोडेलमा जाने
+                print(f"Gemini ({model_name}) key #{(gemini_idx + attempt) % total + 1} status: {resp.status_code}")
+            except Exception as e:
+                print(f"Gemini error: {e}")
     return None
 
 
 def call_groq_pool(prompt):
     global groq_idx
     if not GROQ_KEYS:
-        print("WARNING: No GROQ_API_KEYS found in secrets!")
         return None
 
     total = len(GROQ_KEYS)
-    for attempt in range(total):
-        current_key = GROQ_KEYS[(groq_idx + attempt) % total]
-        url = "https://api.groq.com/openai/v1/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {current_key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": "llama-3.3-70b-versatile",
-            "messages": [{"role": "user", "content": prompt}],
-            "temperature": 0.7,
-            "max_tokens": 450,
-        }
-        try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=20)
-            if resp.status_code == 200:
-                groq_idx = (groq_idx + attempt + 1) % total
-                data = resp.json()
-                return data["choices"][0]["message"]["content"].strip()
-            print(f"Groq key #{(groq_idx + attempt) % total + 1} failed: {resp.status_code} - {resp.text[:150]}")
-        except Exception as e:
-            print(f"Groq key error: {e}")
+    for model_name in GROQ_MODELS:
+        for attempt in range(total):
+            current_key = GROQ_KEYS[(groq_idx + attempt) % total]
+            url = "https://api.groq.com/openai/v1/chat/completions"
+            headers = {
+                "Authorization": f"Bearer {current_key}",
+                "Content-Type": "application/json",
+            }
+            payload = {
+                "model": model_name,
+                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0.7,
+                "max_tokens": 450,
+            }
+            try:
+                resp = requests.post(url, headers=headers, json=payload, timeout=20)
+                if resp.status_code == 200:
+                    groq_idx = (groq_idx + attempt + 1) % total
+                    data = resp.json()
+                    text = data["choices"][0]["message"]["content"].strip()
+                    # यदि qwen मोडेलले <think> ट्याग दियो भने हटाउने
+                    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+                    return text
+                if resp.status_code == 404:
+                    break
+                print(f"Groq ({model_name}) key #{(groq_idx + attempt) % total + 1} status: {resp.status_code}")
+            except Exception as e:
+                print(f"Groq error: {e}")
     return None
 
 
