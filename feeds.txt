@@ -1,43 +1,130 @@
-# ==========================================
-# 1. ARTIFICIAL INTELLIGENCE (AI) - 7 Feeds
-# ==========================================
+# ============================================================
+# AI / TECH / GADGETS / GAMING — MASTER RSS FEED LIST
+# Format: one RSS/Atom URL per line; lines beginning with # are comments.
+# ============================================================
+
+# ============================================================
+# 1. ARTIFICIAL INTELLIGENCE, LLMs & AI RESEARCH
+# ============================================================
 https://openai.com/news/rss.xml
 https://blog.google/innovation-and-ai/technology/ai/rss/
+https://deepmind.google/blog/rss.xml
 https://huggingface.co/blog/feed.xml
+https://blogs.nvidia.com/blog/category/deep-learning/feed/
+https://www.microsoft.com/en-us/research/feed/
 https://www.marktechpost.com/feed/
 https://www.technologyreview.com/topic/artificial-intelligence/feed/
 https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
 https://thegradient.pub/rss/
+https://venturebeat.com/category/ai/feed/
+https://engineering.fb.com/category/ai-research/feed/
+https://aws.amazon.com/blogs/machine-learning/feed/
+https://machinelearning.apple.com/rss.xml
+https://research.ibm.com/blog/rss
+https://www.technologyreview.com/feed/
+https://export.arxiv.org/rss/cs.AI
+https://export.arxiv.org/rss/cs.LG
+https://export.arxiv.org/rss/cs.CL
+https://export.arxiv.org/rss/cs.CV
+https://news.google.com/rss/search?q=(OpenAI+OR+Anthropic+OR+Claude+OR+ChatGPT+OR+Gemini+OR+Llama+OR+DeepSeek)+when:1d&hl=en-US&gl=US&ceid=US:en
 
-# ==========================================
-# 2. TECH & TECHNOLOGY NEWS - 7 Feeds
-# ==========================================
+# ============================================================
+# 2. TECH INDUSTRY, BIG TECH, STARTUPS & DEVELOPERS
+# ============================================================
+https://about.fb.com/news/feed/
+https://blogs.microsoft.com/feed/
+https://www.aboutamazon.com/news/technology/rss
+https://blog.google/rss/
+https://www.apple.com/newsroom/rss-feed.rss
 https://techcrunch.com/feed/
 https://www.theverge.com/rss/index.xml
 https://feeds.arstechnica.com/arstechnica/index
 https://www.wired.com/feed/rss
 https://www.zdnet.com/news/rss.xml
-https://www.computerworld.com/feed/
-https://thehackernews.com/feeds/posts/default
-
-# ==========================================
-# 3. GADGETS & HARDWARE REVIEWS - 7 Feeds
-# ==========================================
 https://www.engadget.com/rss.xml
-https://gizmodo.com/rss
-https://www.cnet.com/rss/news/
-https://www.techradar.com/rss
-https://www.digitaltrends.com/feed/
+https://github.blog/feed/
+https://blog.cloudflare.com/rss/
+https://www.techmeme.com/feed.xml
+https://hnrss.org/frontpage?points=150
+https://news.google.com/rss/search?q=(Apple+OR+Meta+OR+Microsoft+OR+Google+OR+Nvidia+OR+Tesla+OR+Elon+Musk)+tech+when:1d&hl=en-US&gl=US&ceid=US:en
+
+# ============================================================
+# 3. CYBERSECURITY, PRIVACY & INTERNET SAFETY
+# ============================================================
+https://www.cisa.gov/cybersecurity-advisories/all.xml
+https://www.cisa.gov/news.xml
+https://krebsonsecurity.com/feed/
+https://www.darkreading.com/rss.xml
+https://www.schneier.com/feed/atom/
+https://www.sans.org/blog/rss/
+https://www.bleepingcomputer.com/feed/
+https://thehackernews.com/feeds/posts/default
+https://www.securityweek.com/feed/
+https://www.helpnetsecurity.com/feed/
+https://www.malwarebytes.com/blog/feed/index.xml
+https://blog.talosintelligence.com/rss/
+https://www.welivesecurity.com/en/rss/feed/
+
+# ============================================================
+# 4. GADGETS, SMARTPHONES, COMPUTERS & HARDWARE
+# ============================================================
+https://news.samsung.com/global/feed
 https://9to5mac.com/feed/
 https://9to5google.com/feed/
+https://www.macrumors.com/macrumors.xml
+https://www.androidauthority.com/feed/
+https://www.androidpolice.com/feed/
+https://www.gsmarena.com/rss-news-reviews.php3
+https://www.tomshardware.com/feeds/all
+https://videocardz.com/feed
+https://wccftech.com/feed/
+https://www.techpowerup.com/rss/news
+https://www.xda-developers.com/feed/
+https://www.notebookcheck.net/RSS-Feed-Notebook-Reviews-and-News.7156.0.html
+https://www.techradar.com/rss
+https://gizmodo.com/rss
+https://www.cnet.com/rss/news/
+https://www.digitaltrends.com/feed/
+https://news.google.com/rss/search?q=(iPhone+OR+Samsung+Galaxy+OR+RTX+OR+Snapdragon+OR+PlayStation+OR+chipset)+leak+OR+launch+when:1d&hl=en-US&gl=US&ceid=US:en
 
-# ==========================================
-# 4. GAMING NEWS & REVIEWS - 7 Feeds
-# ==========================================
-https://feeds.feedburner.com/ign/games-all
+# ============================================================
+# 5. GAMING, CONSOLES, PC GAMING & ESPORTS
+# ============================================================
+https://blog.playstation.com/feed/
+https://news.xbox.com/en-us/feed/
+https://store.steampowered.com/feeds/news.xml
+https://www.nintendo.com/us/whatsnew/feed/
+https://www.riotgames.com/en/news/rss.xml
+https://www.ign.com/rss/articles/feed
 https://www.polygon.com/rss/index.xml
 https://kotaku.com/rss
 https://www.pcgamer.com/rss/
 https://www.eurogamer.net/feed
 https://www.gamespot.com/feeds/news/
 https://www.rockpapershotgun.com/feed/
+https://www.videogameschronicle.com/feed/
+https://www.dexerto.com/feed/
+https://esportsinsider.com/feed
+https://news.google.com/rss/search?q=(GTA+VI+OR+PlayStation+OR+Xbox+OR+Nintendo+OR+Steam+OR+Rockstar+Games)+when:1d&hl=en-US&gl=US&ceid=US:en
+
+# ============================================================
+# 6. SCIENCE, ROBOTICS, SPACE & EMERGING TECHNOLOGY
+# ============================================================
+https://www.sciencedaily.com/rss/computers_math/artificial_intelligence.xml
+https://www.sciencedaily.com/rss/computers_math/robotics.xml
+https://www.nasa.gov/feed/
+https://www.esa.int/rssfeed/Our_Activities/Space_News
+https://spectrum.ieee.org/feeds/feed.rss
+https://spectrum.ieee.org/robotics.rss
+https://www.robotics247.com/rss
+https://www.quantamagazine.org/feed/
+https://phys.org/rss-feed/technology-news/
+
+# ============================================================
+# 7. GOOGLE NEWS — EXTRA TOPIC-WIDE DISCOVERY
+# ============================================================
+https://news.google.com/rss/search?q=artificial+intelligence+OR+machine+learning+OR+robotics+when:1d&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=technology+industry+OR+startup+OR+cloud+computing+OR+software+when:1d&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=cybersecurity+OR+data+breach+OR+ransomware+OR+zero-day+when:1d&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=smartphone+OR+laptop+OR+GPU+OR+CPU+OR+chip+launch+when:1d&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=video+games+OR+gaming+industry+OR+esports+when:1d&hl=en-US&gl=US&ceid=US:en
