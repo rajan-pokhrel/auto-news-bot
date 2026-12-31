@@ -1,0 +1,43 @@
+# ==========================================
+# 1. ARTIFICIAL INTELLIGENCE (AI) - 7 Feeds
+# ==========================================
+https://openai.com/news/rss.xml
+https://blog.google/innovation-and-ai/technology/ai/rss/
+https://huggingface.co/blog/feed.xml
+https://www.marktechpost.com/feed/
+https://www.technologyreview.com/topic/artificial-intelligence/feed/
+https://www.theverge.com/rss/ai-artificial-intelligence/index.xml
+https://thegradient.pub/rss/
+
+# ==========================================
+# 2. TECH & TECHNOLOGY NEWS - 7 Feeds
+# ==========================================
+https://techcrunch.com/feed/
+https://www.theverge.com/rss/index.xml
+https://feeds.arstechnica.com/arstechnica/index
+https://www.wired.com/feed/rss
+https://www.zdnet.com/news/rss.xml
+https://www.computerworld.com/feed/
+https://thehackernews.com/feeds/posts/default
+
+# ==========================================
+# 3. GADGETS & HARDWARE REVIEWS - 7 Feeds
+# ==========================================
+https://www.engadget.com/rss.xml
+https://gizmodo.com/rss
+https://www.cnet.com/rss/news/
+https://www.techradar.com/rss
+https://www.digitaltrends.com/feed/
+https://9to5mac.com/feed/
+https://9to5google.com/feed/
+
+# ==========================================
+# 4. GAMING NEWS & REVIEWS - 7 Feeds
+# ==========================================
+https://feeds.feedburner.com/ign/games-all
+https://www.polygon.com/rss/index.xml
+https://kotaku.com/rss
+https://www.pcgamer.com/rss/
+https://www.eurogamer.net/feed
+https://www.gamespot.com/feeds/news/
+https://www.rockpapershotgun.com/feed/
