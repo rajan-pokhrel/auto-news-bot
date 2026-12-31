@@ -2,7 +2,7 @@ name: Auto News to Telegram
 
 on:
   schedule:
-    - cron: '0 * * * *'
+    - cron: '15 */3 * * *'
   workflow_dispatch:
 
 permissions:
@@ -23,12 +23,10 @@ jobs:
       - name: Install dependencies
         run: pip install feedparser requests beautifulsoup4
 
-      - name: Run Facebook Content Bot
+      - name: Run News Bot
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
         run: python bot.py
 
       - name: Save seen history
