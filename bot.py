@@ -11,12 +11,14 @@ from bs4 import BeautifulSoup
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-# कमा (,) दिएर राखिएका सबै Key हरूलाई लिस्टमा तान्ने
 GEMINI_KEYS = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()]
 GROQ_KEYS = [k.strip() for k in os.environ.get("GROQ_API_KEYS", "").split(",") if k.strip()]
 
 HISTORY_FILE = "seen_data.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+# अहिले तुरुन्तै टेस्ट गर्न True राखिएको छ (टेस्ट भएपछि False गरौँला)
+FORCE_TEST_NOW = True
 
 STOPWORDS = {
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
@@ -88,9 +90,9 @@ def extract_article_text(entry, link):
 
 
 def call_gemini_pool(prompt):
-    """सबै Gemini API Keys पालैपालो प्रयोग गर्ने र लिमिट सकिए अर्कोमा सर्ने"""
     global gemini_idx
     if not GEMINI_KEYS:
+        print("WARNING: No GEMINI_API_KEYS found in secrets!")
         return None
 
     total = len(GEMINI_KEYS)
@@ -107,16 +109,16 @@ def call_gemini_pool(prompt):
                 gemini_idx = (gemini_idx + attempt + 1) % total
                 data = resp.json()
                 return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            print(f"Gemini key #{(gemini_idx + attempt) % total + 1} skipped (status {resp.status_code})")
+            print(f"Gemini key #{(gemini_idx + attempt) % total + 1} failed: {resp.status_code} - {resp.text[:150]}")
         except Exception as e:
             print(f"Gemini key error: {e}")
     return None
 
 
 def call_groq_pool(prompt):
-    """सबै Groq API Keys पालैपालो प्रयोग गर्ने"""
     global groq_idx
     if not GROQ_KEYS:
+        print("WARNING: No GROQ_API_KEYS found in secrets!")
         return None
 
     total = len(GROQ_KEYS)
@@ -139,7 +141,7 @@ def call_groq_pool(prompt):
                 groq_idx = (groq_idx + attempt + 1) % total
                 data = resp.json()
                 return data["choices"][0]["message"]["content"].strip()
-            print(f"Groq key #{(groq_idx + attempt) % total + 1} skipped (status {resp.status_code})")
+            print(f"Groq key #{(groq_idx + attempt) % total + 1} failed: {resp.status_code} - {resp.text[:150]}")
         except Exception as e:
             print(f"Groq key error: {e}")
     return None
@@ -179,7 +181,6 @@ def generate_fb_post(title, text):
 
 
 def fetch_pollinations_image(title, article_text):
-    """दोहोरो अर्थ नलाग्ने सटीक भौतिक दृश्य (Context-Accurate Visual) बनाएर Pollinations.ai बाट डाउनलोड गर्ने"""
     visual_prompt_req = (
         "Read the tech/gaming news headline and context below, then write an 18-word physical scene description "
         "for an editorial cover photograph.\n"
@@ -234,29 +235,32 @@ def send_ready_fb_post(fb_text, image_bytes):
         try:
             resp = requests.post(photo_api, data=data, files=files, timeout=30)
             if resp.status_code == 200:
+                print("SUCCESS: Sent photo + caption to Telegram!")
                 return True
+            print(f"Telegram sendPhoto failed: {resp.status_code} - {resp.text}")
         except Exception as e:
             print(f"Telegram photo upload error: {e}")
 
     msg_api = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    requests.post(
+    resp = requests.post(
         msg_api,
         json={"chat_id": CHAT_ID, "text": safe_caption[:4000], "parse_mode": "HTML"},
         timeout=15,
     )
-    return True
+    print(f"Telegram sendMessage status: {resp.status_code}")
+    return resp.status_code == 200
 
 
 def main():
+    print(f"Loaded {len(GEMINI_KEYS)} Gemini keys and {len(GROQ_KEYS)} Groq keys.")
     seen_links, recent_titles = load_history()
-    is_first_run = len(seen_links) == 0
 
     with open("feeds.txt", "r", encoding="utf-8") as f:
         feeds = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
 
     updated = False
     posts_sent_this_run = 0
-    MAX_POSTS_PER_RUN = 4
+    MAX_POSTS_PER_RUN = 2 if FORCE_TEST_NOW else 4
 
     for feed_url in feeds:
         if posts_sent_this_run >= MAX_POSTS_PER_RUN:
@@ -269,43 +273,42 @@ def main():
             continue
 
         entries = parsed.entries[:2]
-        for idx, entry in enumerate(reversed(entries)):
+        for entry in reversed(entries):
             if posts_sent_this_run >= MAX_POSTS_PER_RUN:
                 break
 
             link = entry.get("link", "").strip()
             title = entry.get("title", "").strip()
-            if not link or not title or link in seen_links:
+            if not link or not title:
                 continue
 
-            if is_first_run and idx < len(entries) - 1:
-                seen_links.add(link)
-                recent_titles.append(title)
-                updated = True
+            if not FORCE_TEST_NOW and link in seen_links:
                 continue
 
-            if is_similar_topic(title, recent_titles):
+            if not FORCE_TEST_NOW and is_similar_topic(title, recent_titles):
                 seen_links.add(link)
                 updated = True
                 continue
 
+            print(f"Processing article: {title}")
             article_text = extract_article_text(entry, link)
             if len(article_text) < 80:
-                seen_links.add(link)
-                updated = True
+                print("Skipped: article text too short.")
                 continue
 
             fb_post = generate_fb_post(title, article_text)
             if fb_post:
                 image_bytes = fetch_pollinations_image(title, article_text)
-                send_ready_fb_post(fb_post, image_bytes)
-                posts_sent_this_run += 1
-                time.sleep(3)
+                if send_ready_fb_post(fb_post, image_bytes):
+                    posts_sent_this_run += 1
+                    seen_links.add(link)
+                    recent_titles.append(title)
+                    updated = True
+                    time.sleep(3)
+            else:
+                print("ERROR: Both Gemini and Groq failed to generate text for this article.")
 
-            seen_links.add(link)
-            recent_titles.append(title)
-            updated = True
-
+    print(f"Finished run. Total posts sent: {posts_sent_this_run}")
     if updated:
         save_history(seen_links, recent_titles)
 
