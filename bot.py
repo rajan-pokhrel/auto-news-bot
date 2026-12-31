@@ -10,42 +10,72 @@ from bs4 import BeautifulSoup
 BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
-GEMINI_KEYS = [k.strip() for k in os.environ.get("GEMINI_API_KEYS", "").split(",") if k.strip()]
-GROQ_KEYS = [k.strip() for k in os.environ.get("GROQ_API_KEYS", "").split(",") if k.strip()]
-
-GEMINI_MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash-lite", "gemini-2.0-flash"]
-GROQ_MODELS = ["llama-3.1-8b-instant", "qwen/qwen3-32b", "meta-llama/llama-4-scout-17b-16e-instruct"]
-
 HISTORY_FILE = "seen_data.json"
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+# प्रत्येक मेसेज पठाएपछि Telegram लाई Instant View र Preview लोड गर्न दिने ग्याप (सेकेन्डमा)
+SEND_DELAY_SECONDS = 30
 
 STOPWORDS = {
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
     "of", "with", "by", "is", "are", "was", "were", "be", "been", "as",
     "it", "its", "this", "that", "from", "new", "how", "why", "what",
-    "will", "can", "now", "just", "over", "into", "after", "about", "more"
+    "will", "can", "now", "just", "over", "into", "after", "about", "more",
+    "best", "top", "year", "years", "first", "says", "said", "gets", "here"
 }
 
-gemini_idx = 0
-groq_idx = 0
+
+def get_category_badge(raw_comment):
+    """feeds.txt को # कमेन्ट अनुसार आकर्षक Category Badge बनाउने"""
+    label = raw_comment.lstrip("#").strip()
+    upper = label.upper()
+    if "AI" in upper or "MACHINE" in upper:
+        return f"🤖 <b>{html.escape(label)}</b>"
+    if "GAME" in upper or "GAMING" in upper or "ESPORT" in upper:
+        return f"🎮 <b>{html.escape(label)}</b>"
+    if "GADGET" in upper or "HARDWARE" in upper or "PHONE" in upper:
+        return f"📱 <b>{html.escape(label)}</b>"
+    if "TECH" in upper or "STARTUP" in upper or "SECURITY" in upper:
+        return f"💻 <b>{html.escape(label)}</b>"
+    return f"📌 <b>{html.escape(label)}</b>"
 
 
-def get_keywords(title):
-    words = re.findall(r"[a-z0-9]+", title.lower())
+def parse_feeds_with_categories(filename="feeds.txt"):
+    """feeds.txt बाट Category र वेबसाइट URL जोडी बनाएर तान्ने"""
+    items = []
+    current_category = "GENERAL NEWS"
+    with open(filename, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line:
+                continue
+            if line.startswith("#"):
+                clean_cat = line.lstrip("#").strip()
+                if clean_cat:
+                    current_category = clean_cat
+            else:
+                items.append((current_category, line))
+    return items
+
+
+def get_keywords(text):
+    words = re.findall(r"[a-z0-9]+", text.lower())
     return {w for w in words if len(w) > 2 and w not in STOPWORDS}
 
 
-def is_similar_topic(new_title, recent_titles, threshold=0.45):
+def is_duplicate_or_relatable(new_title, recent_titles):
+    """एउटै वा मिल्दोजुल्दो टपिक अर्को वेबसाइटमा पहिल्यै आइसकेको छ कि जाँच गर्ने"""
     new_kw = get_keywords(new_title)
     if len(new_kw) < 2:
         return False
+
     for old_title in recent_titles:
         old_kw = get_keywords(old_title)
         if not old_kw:
             continue
-        overlap = len(new_kw & old_kw)
+        common = new_kw & old_kw
         smaller = min(len(new_kw), len(old_kw))
-        if smaller > 0 and (overlap / smaller) >= threshold:
+        if (smaller > 0 and (len(common) / smaller) >= 0.40) or len(common) >= 3:
             return True
     return False
 
@@ -55,8 +85,7 @@ def load_history():
         try:
             with open(HISTORY_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                # पुराना रिसेट गर्न v2 प्रयोग गरिएको छ
-                if data.get("version") == "v2":
+                if data.get("version") == "v5":
                     return set(data.get("links", [])), list(data.get("titles", []))
         except Exception:
             pass
@@ -67,197 +96,104 @@ def save_history(links, titles):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
         json.dump(
             {
-                "version": "v2",
-                "links": list(links)[-2500:],
-                "titles": titles[-300:],
+                "version": "v5",
+                "links": list(links)[-3000:],
+                "titles": titles[-500:],
             },
             f,
             indent=2,
         )
 
 
-def extract_article_text(entry, link):
-    article_text = ""
-    try:
-        resp = requests.get(link, headers=HEADERS, timeout=12)
-        if resp.status_code == 200:
-            soup = BeautifulSoup(resp.text, "html.parser")
-            paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
-            article_text = " ".join([p for p in paragraphs if len(p) > 40])[:4500]
-    except Exception:
-        pass
-
-    if not article_text:
-        raw_sum = entry.get("summary", "") or entry.get("description", "")
-        article_text = BeautifulSoup(raw_sum, "html.parser").get_text(" ", strip=True)[:2500]
-
-    return article_text
+def clean_summary(entry):
+    """RSS भित्रको सानो विवरण सफा गरेर १-२ वाक्य निकाल्ने"""
+    raw = entry.get("summary", "") or entry.get("description", "")
+    if not raw:
+        return ""
+    text = BeautifulSoup(raw, "html.parser").get_text(" ", strip=True)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) > 210:
+        cut = text[:210].rsplit(" ", 1)[0]
+        text = cut.rstrip(".,;:") + "..."
+    return text
 
 
-def call_gemini_pool(prompt):
-    global gemini_idx
-    if not GEMINI_KEYS:
-        return None
-
-    total = len(GEMINI_KEYS)
-    for model_name in GEMINI_MODELS:
-        for attempt in range(total):
-            current_key = GEMINI_KEYS[(gemini_idx + attempt) % total]
-            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={current_key}"
-            payload = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"temperature": 0.8, "maxOutputTokens": 1200},
-            }
-            try:
-                resp = requests.post(url, json=payload, timeout=25)
-                if resp.status_code == 200:
-                    gemini_idx = (gemini_idx + attempt + 1) % total
-                    data = resp.json()
-                    return data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                if resp.status_code == 404:
-                    break
-            except Exception as e:
-                print(f"Gemini error: {e}")
-    return None
-
-
-def call_groq_pool(prompt):
-    global groq_idx
-    if not GROQ_KEYS:
-        return None
-
-    total = len(GROQ_KEYS)
-    for model_name in GROQ_MODELS:
-        for attempt in range(total):
-            current_key = GROQ_KEYS[(groq_idx + attempt) % total]
-            url = "https://api.groq.com/openai/v1/chat/completions"
-            headers = {
-                "Authorization": f"Bearer {current_key}",
-                "Content-Type": "application/json",
-            }
-            payload = {
-                "model": model_name,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.8,
-                "max_tokens": 1200,
-            }
-            try:
-                resp = requests.post(url, headers=headers, json=payload, timeout=25)
-                if resp.status_code == 200:
-                    groq_idx = (groq_idx + attempt + 1) % total
-                    data = resp.json()
-                    text = data["choices"][0]["message"]["content"].strip()
-                    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
-                    return text
-                if resp.status_code == 404:
-                    break
-            except Exception as e:
-                print(f"Groq error: {e}")
-    return None
-
-
-def call_multi_ai(prompt):
-    result = call_gemini_pool(prompt)
-    if not result:
-        result = call_groq_pool(prompt)
-    return result
-
-
-def clean_human_text(text):
-    """कुनै पनि URL, ड्यास (—/–/-), एरो (→/->), र markdown चिन्ह हटाएर प्राकृतिक बनाउने"""
-    text = re.sub(r"http\S+|www\.\S+", "", text)
-    text = text.replace("**", "").replace("##", "").replace("__", "")
-    # Em-dash, en-dash, arrows र hyphen bullets सफा गर्ने
-    text = text.replace("—", ", ").replace("–", ", ")
-    text = text.replace("→", "").replace("->", "").replace("=>", "")
-    text = re.sub(r"(?m)^\s*[-*•]\s+", "", text)
-    text = re.sub(r"\s+-\s+", ", ", text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
-
-
-def generate_fb_post(title, text):
-    prompt = (
-        "Write an engaging, 100% human-sounding Facebook status update based on the news facts below. "
-        "It must look like a real tech/gaming creator personally wrote it after reading the news, completely undetectable as AI.\n\n"
-        "STRICT WRITING & MONETIZATION RULES:\n"
-        "1. NEVER use em-dashes, hyphens as separators, bullet points, arrows, or markdown symbols.\n"
-        "2. NEVER include any website names, links, or phrases like 'according to reports' or 'in a recent article'.\n"
-        "3. NEVER use engagement bait like 'like and share', 'comment below', or 'tag someone'.\n"
-        "4. Start with a strong, natural 2-line opening hook that sparks genuine curiosity.\n"
-        "5. Write 3 short, punchy paragraphs explaining what happened, why it actually matters to everyday users, and what changes next.\n"
-        "6. End with one natural, thoughtful question to spark real conversation, followed by 3 clean hashtags on the last line.\n"
-        "7. Complete every single sentence properly. Total length should be around 150 to 210 words.\n"
-        "8. Output ONLY the final Facebook status text.\n\n"
-        f"Topic: {title}\n"
-        f"Details: {text}"
-    )
-    raw_post = call_multi_ai(prompt)
-    if not raw_post:
-        return None
-    return clean_human_text(raw_post)
-
-
-def send_telegram_pair(title, link, source, fb_status):
+def send_news_card(category, source, title, summary, link):
     msg_api = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-    # १. पहिले मूल लिंक (तपाईंलाई फोटो/समाचार हेर्न सजिलो होस् भनेर)
-    safe_source = html.escape(source)
+    cat_badge = get_category_badge(category)
     safe_title = html.escape(title)
+    safe_source = html.escape(source)
     safe_link = html.escape(link, quote=True)
-    link_msg = f"📰 <b>{safe_source}</b>\n{safe_title}\n🔗 {safe_link}"
 
-    r1 = requests.post(
-        msg_api,
-        json={"chat_id": CHAT_ID, "text": link_msg, "parse_mode": "HTML"},
-        timeout=15,
-    )
-    if r1.status_code != 200:
-        return False
+    lines = [
+        cat_badge,
+        "",
+        f"📰 <b>{safe_title}</b>",
+    ]
+    if summary and summary.lower() != title.lower():
+        lines.append(f"<i>{html.escape(summary)}</i>")
 
-    time.sleep(0.8)
+    lines.append("")
+    lines.append(f"🌐 <b>{safe_source}</b>")
+    lines.append(f"🔗 {safe_link}")
 
-    # २. त्यसको ठीक तल सिधै कपी-पेस्ट गर्न मिल्ने पूरा Facebook Status
-    safe_status = html.escape(fb_status)
-    r2 = requests.post(
-        msg_api,
-        json={"chat_id": CHAT_ID, "text": safe_status[:4000], "parse_mode": "HTML"},
-        timeout=15,
-    )
-    return r2.status_code == 200
+    payload = {
+        "chat_id": CHAT_ID,
+        "text": "\n".join(lines),
+        "parse_mode": "HTML",
+        "link_preview_options": {
+            "is_disabled": False,
+            "url": link,
+            "prefer_large_media": True,
+            "show_above_text": False,
+        },
+    }
+
+    try:
+        resp = requests.post(msg_api, json=payload, timeout=20)
+        if resp.status_code == 200:
+            return True
+        if resp.status_code == 429:
+            retry_after = resp.json().get("parameters", {}).get("retry_after", 10)
+            time.sleep(retry_after + 2)
+            resp2 = requests.post(msg_api, json=payload, timeout=20)
+            return resp2.status_code == 200
+        print(f"Telegram API error: {resp.status_code} - {resp.text}")
+    except Exception as e:
+        print(f"Send error: {e}")
+    return False
 
 
 def main():
     seen_links, recent_titles = load_history()
     is_fresh_start = len(seen_links) == 0
 
-    with open("feeds.txt", "r", encoding="utf-8") as f:
-        feeds = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
-
+    feed_items = parse_feeds_with_categories("feeds.txt")
     updated = False
-    posts_sent = 0
-    MAX_POSTS_PER_HOUR = 2  # हरेक १ घण्टामा २ वटा उत्कृष्ट पोस्ट
+    skipped_duplicates = 0
+    ready_to_send = []
 
-    for feed_url in feeds:
-        if posts_sent >= MAX_POSTS_PER_HOUR:
-            break
-
+    # चरण १: पहिले सबै वेबसाइट स्क्यान र फिल्टर गरेर पठाउन योग्य न्युज जम्मा गर्ने
+    print("Scanning all feeds and filtering duplicates...")
+    for category, feed_url in feed_items:
         try:
             resp = requests.get(feed_url, headers=HEADERS, timeout=15)
             parsed = feedparser.parse(resp.content)
-        except Exception:
+        except Exception as e:
+            print(f"Feed error ({feed_url}): {e}")
             continue
 
-        source_name = parsed.feed.get("title", "Tech Update")
-        entries = parsed.entries[:2]
+        source_name = parsed.feed.get("title", "News Update").strip()
+        entries = parsed.entries[:3]
 
         for idx, entry in enumerate(reversed(entries)):
-            if posts_sent >= MAX_POSTS_PER_HOUR:
-                break
-
             link = entry.get("link", "").strip()
             title = entry.get("title", "").strip()
-            if not link or not title or link in seen_links:
+            if not link or not title:
+                continue
+
+            if link in seen_links:
                 continue
 
             if is_fresh_start and idx < len(entries) - 1:
@@ -266,26 +202,50 @@ def main():
                 updated = True
                 continue
 
-            if is_similar_topic(title, recent_titles):
+            if is_duplicate_or_relatable(title, recent_titles):
                 seen_links.add(link)
+                skipped_duplicates += 1
                 updated = True
                 continue
 
-            article_text = extract_article_text(entry, link)
-            if len(article_text) < 80:
-                seen_links.add(link)
-                updated = True
-                continue
+            summary = clean_summary(entry)
+            ready_to_send.append({
+                "category": category,
+                "source": source_name,
+                "title": title,
+                "summary": summary,
+                "link": link,
+            })
+            # यही रनको अर्को वेबसाइटसँग नजुधोस् भनेर तुरुन्तै ट्र्याक गर्ने
+            seen_links.add(link)
+            recent_titles.append(title)
 
-            fb_status = generate_fb_post(title, article_text)
-            if fb_status and send_telegram_pair(title, link, source_name, fb_status):
-                posts_sent += 1
-                seen_links.add(link)
-                recent_titles.append(title)
-                updated = True
-                time.sleep(2)
+    total_ready = len(ready_to_send)
+    print(f"Scan finished! Found {total_ready} unique articles. Filtered {skipped_duplicates} duplicates.")
 
-    print(f"Run complete. Sent {posts_sent} posts.")
+    # चरण २: जम्मा भएका सबै न्युज ३०-३० सेकेन्डको ग्यापमा पठाउने
+    sent_count = 0
+    for i, item in enumerate(ready_to_send):
+        print(f"[{i + 1}/{total_ready}] Sending: {item['title']}")
+        if send_news_card(
+            item["category"],
+            item["source"],
+            item["title"],
+            item["summary"],
+            item["link"],
+        ):
+            sent_count += 1
+            updated = True
+        else:
+            # यदि पठाउन फेल भयो भने अर्को रनमा फेरि ट्राइ गर्न seen_links बाट हटाउने
+            seen_links.discard(item["link"])
+
+        # अन्तिम मेसेज पठाएपछि ३० सेकेन्ड पर्खिनु पर्दैन, अरु सबैको बीचमा ३० सेकेन्ड पर्खिने
+        if i < total_ready - 1:
+            print(f"Waiting {SEND_DELAY_SECONDS}s so Telegram loads Instant View & preview cleanly...")
+            time.sleep(SEND_DELAY_SECONDS)
+
+    print(f"All done! Successfully sent {sent_count}/{total_ready} articles.")
     if updated:
         save_history(seen_links, recent_titles)
 
