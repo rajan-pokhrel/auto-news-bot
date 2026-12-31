@@ -11,10 +11,13 @@ BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
 CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 HISTORY_FILE = "seen_data.json"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+}
 
 # प्रत्येक मेसेज पठाएपछि Telegram लाई Instant View र Preview लोड गर्न दिने ग्याप (सेकेन्डमा)
 SEND_DELAY_SECONDS = 30
+MAX_ARTICLES_PER_RUN = 20
 
 STOPWORDS = {
     "the", "a", "an", "and", "or", "but", "in", "on", "at", "to", "for",
@@ -25,25 +28,33 @@ STOPWORDS = {
 }
 
 
-def get_category_badge(raw_comment):
-    """feeds.txt को # कमेन्ट अनुसार आकर्षक Category Badge बनाउने"""
-    label = raw_comment.lstrip("#").strip()
+def get_category_badge(raw_category):
+    """feeds.txt को सेक्सन हेडिङ अनुसार आकर्षक Category Badge बनाउने"""
+    label = re.sub(r"^\d+\.\s*", "", raw_category).strip()
     upper = label.upper()
-    if "AI" in upper or "MACHINE" in upper:
+    if "AI" in upper or "MACHINE" in upper or "LLM" in upper:
         return f"🤖 <b>{html.escape(label)}</b>"
     if "GAME" in upper or "GAMING" in upper or "ESPORT" in upper:
         return f"🎮 <b>{html.escape(label)}</b>"
-    if "GADGET" in upper or "HARDWARE" in upper or "PHONE" in upper:
+    if "GADGET" in upper or "HARDWARE" in upper or "SMARTPHONE" in upper:
         return f"📱 <b>{html.escape(label)}</b>"
-    if "TECH" in upper or "STARTUP" in upper or "SECURITY" in upper:
+    if "CYBERSECURITY" in upper or "PRIVACY" in upper:
+        return f"🛡️ <b>{html.escape(label)}</b>"
+    if "SCIENCE" in upper or "ROBOTICS" in upper or "SPACE" in upper:
+        return f"🚀 <b>{html.escape(label)}</b>"
+    if "GOOGLE NEWS" in upper or "DISCOVERY" in upper:
+        return f"🌐 <b>{html.escape(label)}</b>"
+    if "TECH" in upper or "STARTUP" in upper:
         return f"💻 <b>{html.escape(label)}</b>"
     return f"📌 <b>{html.escape(label)}</b>"
 
 
 def parse_feeds_with_categories(filename="feeds.txt"):
-    """feeds.txt बाट Category र वेबसाइट URL जोडी बनाएर तान्ने"""
+    """feeds.txt बाट सेक्सन हेडिङ र वेबसाइट URL जोडी बनाएर तान्ने (==== बोर्डर लाइन छोडेर)"""
     items = []
-    current_category = "GENERAL NEWS"
+    seen_urls = set()
+    current_category = "TECH & INDUSTRY"
+
     with open(filename, "r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
@@ -51,10 +62,15 @@ def parse_feeds_with_categories(filename="feeds.txt"):
                 continue
             if line.startswith("#"):
                 clean_cat = line.lstrip("#").strip()
-                if clean_cat:
+                # "====" जस्ता सजावटी बोर्डर लाइन र फाइलको सुरुको हेडर इग्नोर गर्ने
+                if not clean_cat or set(clean_cat) <= {"=", "-"}:
+                    continue
+                if re.match(r"^\d+\.\s+", clean_cat):
                     current_category = clean_cat
-            else:
-                items.append((current_category, line))
+            elif line.startswith("http"):
+                if line not in seen_urls:
+                    seen_urls.add(line)
+                    items.append((current_category, line))
     return items
 
 
@@ -69,13 +85,13 @@ def is_duplicate_or_relatable(new_title, recent_titles):
     if len(new_kw) < 2:
         return False
 
-    for old_title in recent_titles:
+    for old_title in recent_titles[-400:]:
         old_kw = get_keywords(old_title)
         if not old_kw:
             continue
         common = new_kw & old_kw
         smaller = min(len(new_kw), len(old_kw))
-        if (smaller > 0 and (len(common) / smaller) >= 0.40) or len(common) >= 3:
+        if (smaller > 0 and (len(common) / smaller) >= 0.45) or len(common) >= 3:
             return True
     return False
 
@@ -85,7 +101,7 @@ def load_history():
         try:
             with open(HISTORY_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                if data.get("version") == "v5":
+                if data.get("version") == "v6":
                     return set(data.get("links", [])), list(data.get("titles", []))
         except Exception:
             pass
@@ -96,12 +112,13 @@ def save_history(links, titles):
     with open(HISTORY_FILE, "w", encoding="utf-8") as f:
         json.dump(
             {
-                "version": "v5",
-                "links": list(links)[-3000:],
-                "titles": titles[-500:],
+                "version": "v6",
+                "links": list(links)[-4000:],
+                "titles": titles[-800:],
             },
             f,
             indent=2,
+            ensure_ascii=False,
         )
 
 
@@ -170,6 +187,8 @@ def main():
     is_fresh_start = len(seen_links) == 0
 
     feed_items = parse_feeds_with_categories("feeds.txt")
+    print(f"Loaded {len(feed_items)} unique feeds from feeds.txt")
+
     updated = False
     skipped_duplicates = 0
     ready_to_send = []
@@ -178,7 +197,10 @@ def main():
     print("Scanning all feeds and filtering duplicates...")
     for category, feed_url in feed_items:
         try:
-            resp = requests.get(feed_url, headers=HEADERS, timeout=15)
+            resp = requests.get(feed_url, headers=HEADERS, timeout=12)
+            if resp.status_code != 200:
+                print(f"[HTTP {resp.status_code}] Skipped: {feed_url}")
+                continue
             parsed = feedparser.parse(resp.content)
         except Exception as e:
             print(f"Feed error ({feed_url}): {e}")
@@ -220,10 +242,17 @@ def main():
             seen_links.add(link)
             recent_titles.append(title)
 
-    total_ready = len(ready_to_send)
-    print(f"Scan finished! Found {total_ready} unique articles. Filtered {skipped_duplicates} duplicates.")
+    # एक रनमा धेरै न्युज जम्मा भएमा MAX_ARTICLES_PER_RUN सम्म मात्र पठाउने, बाँकी अर्को रनमा आउन दिने
+    if len(ready_to_send) > MAX_ARTICLES_PER_RUN:
+        overflow = ready_to_send[MAX_ARTICLES_PER_RUN:]
+        for item in overflow:
+            seen_links.discard(item["link"])
+        ready_to_send = ready_to_send[:MAX_ARTICLES_PER_RUN]
 
-    # चरण २: जम्मा भएका सबै न्युज ३०-३० सेकेन्डको ग्यापमा पठाउने
+    total_ready = len(ready_to_send)
+    print(f"Scan finished! Sending {total_ready} unique articles. Filtered {skipped_duplicates} duplicates.")
+
+    # चरण २: जम्मा भएका न्युज ३०-३० सेकेन्डको ग्यापमा पठाउने
     sent_count = 0
     for i, item in enumerate(ready_to_send):
         print(f"[{i + 1}/{total_ready}] Sending: {item['title']}")
@@ -237,10 +266,8 @@ def main():
             sent_count += 1
             updated = True
         else:
-            # यदि पठाउन फेल भयो भने अर्को रनमा फेरि ट्राइ गर्न seen_links बाट हटाउने
             seen_links.discard(item["link"])
 
-        # अन्तिम मेसेज पठाएपछि ३० सेकेन्ड पर्खिनु पर्दैन, अरु सबैको बीचमा ३० सेकेन्ड पर्खिने
         if i < total_ready - 1:
             print(f"Waiting {SEND_DELAY_SECONDS}s so Telegram loads Instant View & preview cleanly...")
             time.sleep(SEND_DELAY_SECONDS)
